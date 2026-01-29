@@ -114,6 +114,9 @@ from isaaclab_rl.skrl import SkrlVecEnvWrapper
 import isaaclab_tasks  # noqa: F401
 from isaaclab_tasks.utils.hydra import hydra_task_config
 
+project_source_path = "C:/Users/negoro/workplace/moonshot_lab/source/moonshot_lab"
+if project_source_path not in sys.path:
+    sys.path.insert(0, project_source_path)
 # import logger
 logger = logging.getLogger(__name__)
 
