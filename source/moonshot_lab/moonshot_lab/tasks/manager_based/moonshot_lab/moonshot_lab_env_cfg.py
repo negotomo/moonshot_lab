@@ -23,7 +23,7 @@ import isaaclab.envs.mdp as mdp
 from isaaclab.controllers.differential_ik_cfg import DifferentialIKControllerCfg
 from isaaclab.sim import SimulationCfg
 from isaaclab.sensors.frame_transformer import OffsetCfg
-from isaaclab.utils.math import quat_from_euler_xyz
+from isaaclab.utils.math import quat_from_euler_xyz, quat_mul, quat_conjugate
 
 from isaaclab.envs.mdp.commands.commands_cfg import UniformPoseCommandCfg # UniformPoseCommandCfgをインポート
 # Reward/Termination（既存のあなたのモジュールを利用）
@@ -38,6 +38,95 @@ EE_LINK_NAME = "limb_n_1_link_connector_b_2"
 
 # ツール先端オフセット（必要なら調整）
 OFFSET_X = -0.045
+
+
+def get_target_pose_error(env, env_ids: torch.Tensor | None = None) -> torch.Tensor:
+    if env_ids is None:
+        env_ids = slice(None)
+
+    # --- 1. ゴール情報の取得 ---
+    # コマンドから目標位置(0:3)と目標回転(3:7)を取得
+    command = env.command_manager.get_command("ee_goal")[env_ids]
+    goal_pos = command[:, :3]
+    goal_rot = command[:, 3:7]
+
+    # --- 2. 現在の手先情報の取得 (ここを自力で書く) ---
+    # FrameTransformerから直接データを取ります
+    # "ee_position" は、FrameTransformerCfg で定義した target_frames の名前です
+    frame_transformer = env.scene["frames"] # シーン内のコンポーネント名は "frames"
+    
+    # ターゲットフレームのインデックスを探す
+    # (通常はリストの順番通りですが、安全のために名前検索します)
+    try:
+        frame_idx = frame_transformer.data.target_frame_names.index("ee_position")
+    except ValueError:
+        # 見つからない場合はとりあえず0番目を使うかエラーを出す
+        # ここでは0番目と仮定します（target_frames=[...] の最初）
+        frame_idx = 0
+        
+    # 位置と回転を取得
+    # data.target_pos_w の形は (num_envs, num_frames, 3)
+    curr_pos = frame_transformer.data.target_pos_w[env_ids, frame_idx, :]
+    curr_rot = frame_transformer.data.target_quat_w[env_ids, frame_idx, :]
+
+    # --- 3. 差分の計算 ---
+    pos_error = goal_pos - curr_pos
+    
+    from isaaclab.utils.math import quat_mul, quat_conjugate
+    # ゴールの回転 * 現在の逆回転
+    rot_error = quat_mul(goal_rot, quat_conjugate(curr_rot))
+
+    # --- 4. 結合して返す ---
+    return torch.cat((pos_error, rot_error), dim=-1)
+
+# -------------------------------------------------------------------------
+# 追加: Tanhカーネルを使った報酬関数
+# -------------------------------------------------------------------------
+def position_command_error_tanh(env, command_name: str, std: float, asset_cfg: SceneEntityCfg) -> torch.Tensor:
+    """位置の誤差が小さいほど 1.0 に近づく報酬 (Tanhカーネル)"""
+    # 1. ゴール位置を取得
+    command = env.command_manager.get_command(command_name)
+    des_pos = command[:, :3]
+    
+    # 2. 現在の手先位置を取得
+    asset = env.scene[asset_cfg.name]
+    # body_idsはリストなので最初の要素を使う
+    body_idx = asset_cfg.body_ids[0] 
+    curr_pos = asset.data.body_pos_w[:, body_idx, :]
+    
+    # 3. 距離を計算
+    distance = torch.norm(des_pos - curr_pos, dim=-1)
+    
+    # 4. Tanhで変換 (距離0なら1.0, 距離がstdなら約0.24, 遠いと0.0)
+    return torch.exp(-torch.square(distance / std))
+    # または厳密にTanhを使うなら: return 1.0 - torch.tanh(distance / std)
+
+
+def orientation_command_error_tanh(env, command_name: str, std: float, asset_cfg: SceneEntityCfg) -> torch.Tensor:
+    """向きの誤差が小さいほど 1.0 に近づく報酬"""
+    from isaaclab.utils.math import quat_mul, quat_conjugate, quat_unique
+    
+    # 1. ゴール回転
+    command = env.command_manager.get_command(command_name)
+    goal_rot = command[:, 3:7]
+    
+    # 2. 現在の回転
+    asset = env.scene[asset_cfg.name]
+    body_idx = asset_cfg.body_ids[0]
+    curr_rot = asset.data.body_quat_w[:, body_idx, :]
+    
+    # 3. 相対回転 (q_diff = goal * inv(curr))
+    # quat_conjugateで逆回転を作り、掛け合わせる
+    q_diff = quat_mul(goal_rot, quat_conjugate(curr_rot))
+    # 一意にする（qと-qは同じ回転）
+    q_diff = quat_unique(q_diff)
+    
+    # 4. 回転角度(ラジアン)を近似計算: 2 * acos(|w|) ではなく、ベクトル部のノルムから算出
+    # (x, y, z) のノルムは sin(theta/2)。theta = 2 * asin(norm)
+    rot_error = 2.0 * torch.asin(torch.clamp(torch.norm(q_diff[:, 0:3], dim=-1), max=1.0))
+    
+    # 5. カーネル適用
+    return torch.exp(-torch.square(rot_error / std))
 
 # ------------------------------------------------- Scene -------------------------------------------------
 @configclass
@@ -96,7 +185,7 @@ class ActionsCfg:
             use_relative_mode=True,           # 絶対Pose指令に合わせる
             ik_method="dls",
         ),
-        scale=0.03,
+        scale=0.05,
         body_offset=mdp.DifferentialInverseKinematicsActionCfg.OffsetCfg(
             pos=(OFFSET_X, 0.0, 0.0),
             rot=quat_from_euler_xyz(torch.tensor(0.0), torch.tensor(0.0), torch.tensor(math.pi)).tolist(),
@@ -118,16 +207,13 @@ class CommandsCfg:
 class ObservationsCfg:
     @configclass
     class PolicyCfg(ObsGroup):
+        # 関節情報（これはそのまま）
         joint_pos_rel = ObsTerm(func=mdp.joint_pos_rel, params={"asset_cfg": SceneEntityCfg("robot")})
         joint_vel_rel = ObsTerm(func=mdp.joint_vel_rel, params={"asset_cfg": SceneEntityCfg("robot")})
 
-        # EE現在姿勢（ワールド）
-        ee_pose_w = ObsTerm(func=get_ee_tcp_pose_w, params={"frame_name": "ee_position"})
-
-        # ゴール姿勢（CommandManagerの 'ee_goal' をそのまま観測）
-        goal_pose = ObsTerm(func=mdp.generated_commands, params={"command_name": "ee_goal"})
-
-        # 直前のアクション
+        # 【変更】絶対座標(ee_pose_w / goal_pose)を削除して、これ1つにする！
+        target_error = ObsTerm(func=get_target_pose_error)
+        
         last_action = ObsTerm(func=mdp.last_action)
 
         def __post_init__(self):
@@ -159,47 +245,49 @@ class TerminationsCfg:
             "frame_name": "ee_position", # Modified to pass frame_name directly
             "command_name": "ee_goal",
             "pos_threshold": 0.04,     # 40mm（適宜調整）
-            "rot_threshold": 0.17,    # 例：9度（必要なら有効化）
+            # "rot_threshold": 0.17,    # 例：9度（必要なら有効化）
         },
     )
 
 # ------------------------------------------------- MDP: Rewards（報酬） -------------------------------------------------
 @configclass
 class RewardsCfg:
-    alive = RewTerm(func=mdp.is_alive, weight=-0.0001)
+    # alive = RewTerm(func=mdp.is_alive, weight=-0.0001)
     # terminating = RewTerm(func=mdp.is_terminated, weight=-10.0)
-    joint_vel = RewTerm(func=mdp.joint_vel_l1, weight=-0.0001, params={"asset_cfg": SceneEntityCfg("robot", joint_names=JOINT_NAMES)})
+    joint_vel = RewTerm(func=mdp.joint_vel_l1, weight=-0.01, params={"asset_cfg": SceneEntityCfg("robot", joint_names=JOINT_NAMES)})
     # 位置誤差の縮小（EE現在姿勢 ↔ ゴール姿勢）
-    ee_pos_err = RewTerm(
-        func=position_command_error,
-        weight=-0.2,
+    position_tracking = RewTerm(
+        func=position_command_error_tanh, # tanhカーネル推奨
+        weight=1.0, 
+        params={
+            "std": 0.2, 
+            "command_name": "ee_goal",
+            "asset_cfg": SceneEntityCfg("robot", body_names=[EE_LINK_NAME]),
+        },
+    )
+    # 向き誤差の縮小（EE現在姿勢 ↔ ゴール姿勢）
+    orientation_tracking = RewTerm(
+        func=orientation_command_error_tanh, # 向きの誤差が減ると報酬
+        weight=0.5,  # 位置より少し優先度を下げるのがコツ（まずは場所に行くことが大事だから）
+        params={
+            "std": 0.5,
+            "command_name": "ee_goal",
+            "asset_cfg": SceneEntityCfg("robot", body_names=[EE_LINK_NAME]),
+        },
+    )
+    # 成功ボーナス
+    bonus_on_success = RewTerm(
+        func=success_bonus,
+        weight=+1.0,
         params={
             "frame_name": "ee_position", # Modified to pass frame_name directly
             "command_name": "ee_goal",
+            "pos_threshold": 0.05,  # 50mm
+            "rot_threshold": 0.175,  # 約10度
+            "bonus_value": 10.0,
+            "scale_with_time_left": False,
         },
     )
-    # # 向き誤差の縮小（EE現在姿勢 ↔ ゴール姿勢）
-    # ee_ori_err = RewTerm(
-    #     func=ee_orientation_error,
-    #     weight=-0.1,
-    #     params={
-    #         "frame_name": "ee_position", # Modified to pass frame_name directly
-    #         "command_name": "ee_goal",
-    #     },
-    # )
-    # # 成功ボーナス
-    # bonus_on_success = RewTerm(
-    #     func=success_bonus,
-    #     weight=+1.0,
-    #     params={
-    #         "frame_name": "ee_position", # Modified to pass frame_name directly
-    #         "command_name": "ee_goal",
-    #         "pos_threshold": 0.05,  # 50mm
-    #         "rot_threshold": 0.175,  # 約10度
-    #         "bonus_value": 10.0,
-    #         "scale_with_time_left": False,
-    #     },
-    # )
 
 
 
