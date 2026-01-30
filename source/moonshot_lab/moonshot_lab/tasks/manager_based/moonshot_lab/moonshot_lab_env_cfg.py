@@ -46,7 +46,7 @@ class MoonshotLabSceneCfg(InteractiveSceneCfg):
     num_envs = 32
     env_spacing = 2.5
     replicate_physics = True
-    clone_in_fabric = True
+    clone_in_fabric = False
 
     # ground
     ground = AssetBaseCfg(
@@ -166,9 +166,9 @@ class TerminationsCfg:
 # ------------------------------------------------- MDP: Rewards（報酬） -------------------------------------------------
 @configclass
 class RewardsCfg:
-    alive = RewTerm(func=mdp.is_alive, weight=-0.0002)
+    alive = RewTerm(func=mdp.is_alive, weight=-0.0001)
     # terminating = RewTerm(func=mdp.is_terminated, weight=-10.0)
-    joint_vel = RewTerm(func=mdp.joint_vel_l1, weight=-0.002, params={"asset_cfg": SceneEntityCfg("robot", joint_names=JOINT_NAMES)})
+    joint_vel = RewTerm(func=mdp.joint_vel_l1, weight=-0.0001, params={"asset_cfg": SceneEntityCfg("robot", joint_names=JOINT_NAMES)})
     # 位置誤差の縮小（EE現在姿勢 ↔ ゴール姿勢）
     ee_pos_err = RewTerm(
         func=position_command_error,
@@ -178,28 +178,28 @@ class RewardsCfg:
             "command_name": "ee_goal",
         },
     )
-    # 向き誤差の縮小（EE現在姿勢 ↔ ゴール姿勢）
-    ee_ori_err = RewTerm(
-        func=ee_orientation_error,
-        weight=-0.1,
-        params={
-            "frame_name": "ee_position", # Modified to pass frame_name directly
-            "command_name": "ee_goal",
-        },
-    )
-    # 成功ボーナス
-    bonus_on_success = RewTerm(
-        func=success_bonus,
-        weight=+1.0,
-        params={
-            "frame_name": "ee_position", # Modified to pass frame_name directly
-            "command_name": "ee_goal",
-            "pos_threshold": 0.05,  # 50mm
-            "rot_threshold": 0.175,  # 約10度
-            "bonus_value": 10.0,
-            "scale_with_time_left": False,
-        },
-    )
+    # # 向き誤差の縮小（EE現在姿勢 ↔ ゴール姿勢）
+    # ee_ori_err = RewTerm(
+    #     func=ee_orientation_error,
+    #     weight=-0.1,
+    #     params={
+    #         "frame_name": "ee_position", # Modified to pass frame_name directly
+    #         "command_name": "ee_goal",
+    #     },
+    # )
+    # # 成功ボーナス
+    # bonus_on_success = RewTerm(
+    #     func=success_bonus,
+    #     weight=+1.0,
+    #     params={
+    #         "frame_name": "ee_position", # Modified to pass frame_name directly
+    #         "command_name": "ee_goal",
+    #         "pos_threshold": 0.05,  # 50mm
+    #         "rot_threshold": 0.175,  # 約10度
+    #         "bonus_value": 10.0,
+    #         "scale_with_time_left": False,
+    #     },
+    # )
 
 
 

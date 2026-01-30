@@ -82,6 +82,7 @@ import gymnasium as gym
 import skrl
 import torch
 from packaging import version
+sys.path.insert(0, "C:\\Users\\negoro\\workplace\\moonshot_lab\\source\\moonshot_lab")
 
 # check for minimum supported skrl version
 SKRL_VERSION = "1.4.3"
