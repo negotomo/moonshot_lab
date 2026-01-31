@@ -245,7 +245,7 @@ class TerminationsCfg:
             "frame_name": "ee_position", # Modified to pass frame_name directly
             "command_name": "ee_goal",
             "pos_threshold": 0.04,     # 40mm（適宜調整）
-            # "rot_threshold": 0.17,    # 例：9度（必要なら有効化）
+            "rot_threshold": 0.34,    # 例：9度（必要なら有効化）
         },
     )
 
@@ -255,16 +255,16 @@ class RewardsCfg:
     # alive = RewTerm(func=mdp.is_alive, weight=-0.0001)
     # terminating = RewTerm(func=mdp.is_terminated, weight=-10.0)
     joint_vel = RewTerm(func=mdp.joint_vel_l1, weight=-0.01, params={"asset_cfg": SceneEntityCfg("robot", joint_names=JOINT_NAMES)})
-    # 位置誤差の縮小（EE現在姿勢 ↔ ゴール姿勢）
-    position_tracking = RewTerm(
-        func=position_command_error_tanh, # tanhカーネル推奨
-        weight=1.0, 
-        params={
-            "std": 0.2, 
-            "command_name": "ee_goal",
-            "asset_cfg": SceneEntityCfg("robot", body_names=[EE_LINK_NAME]),
-        },
-    )
+    # # 位置誤差の縮小（EE現在姿勢 ↔ ゴール姿勢）
+    # position_tracking = RewTerm(
+    #     func=position_command_error_tanh, # tanhカーネル推奨
+    #     weight=1.0, 
+    #     params={
+    #         "std": 0.2, 
+    #         "command_name": "ee_goal",
+    #         "asset_cfg": SceneEntityCfg("robot", body_names=[EE_LINK_NAME]),
+    #     },
+    # )
     # 向き誤差の縮小（EE現在姿勢 ↔ ゴール姿勢）
     orientation_tracking = RewTerm(
         func=orientation_command_error_tanh, # 向きの誤差が減ると報酬
@@ -275,19 +275,19 @@ class RewardsCfg:
             "asset_cfg": SceneEntityCfg("robot", body_names=[EE_LINK_NAME]),
         },
     )
-    # 成功ボーナス
-    bonus_on_success = RewTerm(
-        func=success_bonus,
-        weight=+1.0,
-        params={
-            "frame_name": "ee_position", # Modified to pass frame_name directly
-            "command_name": "ee_goal",
-            "pos_threshold": 0.05,  # 50mm
-            "rot_threshold": 0.175,  # 約10度
-            "bonus_value": 10.0,
-            "scale_with_time_left": False,
-        },
-    )
+    # # 成功ボーナス
+    # bonus_on_success = RewTerm(
+    #     func=success_bonus,
+    #     weight=+1.0,
+    #     params={
+    #         "frame_name": "ee_position", # Modified to pass frame_name directly
+    #         "command_name": "ee_goal",
+    #         "pos_threshold": 0.05,  # 50mm
+    #         "rot_threshold": 0.35,  # 約10度
+    #         "bonus_value": 10.0,
+    #         "scale_with_time_left": False,
+    #     },
+    # )
 
 
 

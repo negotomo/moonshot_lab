@@ -27,6 +27,11 @@ SITE_PRIM_PATHS = [
     "base_link/body_n_1_link_base_0/body_n_1_link_connector_0_7/body_0_7",
 ]
 
+NO_FLIP_PORT_NAMES = [
+    "body_0_2", 
+    "body_0_3",
+]
+
 
 class MoonshotLabEnv(ManagerBasedRLEnv):
     """
@@ -97,7 +102,10 @@ class MoonshotLabEnv(ManagerBasedRLEnv):
         stage = omni.usd.get_context().get_stage()
 
         target_pos = torch.zeros((num_updates, 3), dtype=torch.float32, device=self.device)
-        target_quat = torch.zeros((num_updates, 4), dtype=torch.float32, device=self.device)  # クォータニオン (w,x,y,z)
+        target_quat = torch.zeros((num_updates, 4), dtype=torch.float32, device=self.device)
+
+        # 反転用のクォータニオン (Y軸180度: w,x,y,z = 0,0,1,0) を事前に定義
+        flip_q_tensor = torch.tensor([0.0, 0.0, 1.0, 0.0], device=self.device, dtype=torch.float32)
 
         for idx, env_id in enumerate(env_ids):
             # 現在の環境で選択された目標の完全なプリムパスを取得
@@ -113,49 +121,54 @@ class MoonshotLabEnv(ManagerBasedRLEnv):
             transform = UsdGeom.Xformable(prim).ComputeLocalToWorldTransform(Usd.TimeCode.Default())
 
             # 変換行列から位置とクォータニオンを分解
-            gf_translation = transform.ExtractTranslation()  # Gf.Vec3d
-            gf_rotation = transform.ExtractRotationQuat()  # Gf.Quatd (w,x,y,z)
+            gf_translation = transform.ExtractTranslation()
+            gf_rotation = transform.ExtractRotationQuat()
 
-            # PyTorch テンソルに変換して保存
-            target_pos[idx] = torch.tensor([gf_translation[0], gf_translation[1], gf_translation[2]], device=self.device)
-            target_quat[idx] = torch.tensor([gf_rotation.GetReal(), gf_rotation.GetImaginary()[0], gf_rotation.GetImaginary()[1], gf_rotation.GetImaginary()[2]], device=self.device)
+            # --- 位置の保存 ---
+            target_pos[idx] = torch.tensor(
+                [gf_translation[0], gf_translation[1], gf_translation[2]], 
+                device=self.device
+            )
 
-        # 目標姿勢はターゲットプリムの姿勢と同じ
+            # --- 向き（クォータニオン）の計算 ---
+            # まず生のクォータニオン (w, x, y, z)
+            raw_q = torch.tensor(
+                [gf_rotation.GetReal(), gf_rotation.GetImaginary()[0], gf_rotation.GetImaginary()[1], gf_rotation.GetImaginary()[2]], 
+                device=self.device, dtype=torch.float32
+            )
+
+            # 【ここを変更】 名前判定で反転するかどうか決める
+            # full_prim_path の中に NO_FLIP_PORT_NAMES のいずれかが含まれていれば「反転しない」
+            should_skip_flip = any(name in full_prim_path for name in NO_FLIP_PORT_NAMES)
+
+            if should_skip_flip:
+                # 反転しないリストにある名前なら、そのまま
+                target_quat[idx] = raw_q
+            else:
+                # それ以外（デフォルト）は反転させる
+                # quat_mul は [N,4] の形状を期待することが多いですが、
+                # 単体の1次元テンソル同士ならこのまま計算できる場合もあります。
+                # 安全のため unsqueeze して計算し、戻します。
+                target_quat[idx] = quat_mul(raw_q.unsqueeze(0), flip_q_tensor.unsqueeze(0)).squeeze(0)
+
+        # 目標姿勢を更新
         goal_quat = target_quat
 
-        # --- ここからカスタム変更: 目標地点の向きをY軸を中心に180度回転 ---
-        # ユーザーの要望により、目標地点のクォータニオンをY軸を中心に180度回転させます。
-        # これにより、目標姿勢のX軸とZ軸が反転します。
-
-        # Y軸を中心に180度回転させるクォータニオン (w, x, y, z)
-        # Y軸180度回転は (w=0, x=0, y=1, z=0) または (w=0, x=0, y=-1, z=0)
-        # ここでは (0, 0, 1, 0) を使用して、目標のX軸とZ軸の方向を反転させます。
-        rot_180_y_quat = torch.tensor([0.0, 0.0, 1.0, 0.0], dtype=torch.float32, device=self.device)
-        # 各環境に対応させるため、バッチサイズ (num_resets) に拡張
-        rot_180_y_quat = rot_180_y_quat.unsqueeze(0).repeat(num_updates, 1)
-
-        # 既存の goal_quat に Y軸180度回転クォータニオンを適用
-        # Isaac Lab の quat_mul はクォータニオンの乗算を行います (q_new = q_orig * q_rot)。
-        goal_quat = quat_mul(goal_quat, rot_180_y_quat)
-        # --- カスタム変更ここまで ---
-
-        # 固定オフセットを位置に適用 (現在は0.0)
-        # target_quat は既に (w,x,y,z) 形式
-        rot_matrix = matrix_from_quat(target_quat)  # オフセットを回転させるための回転行列 (元の target_quat から取得)
-
-        # 目標の新しい姿勢によって固定オフセットを回転
+        # 固定オフセット処理 (以下、既存コードと同じ)
+        rot_matrix = matrix_from_quat(target_quat)
         offset_in_world = torch.bmm(rot_matrix, self.fixed_offset_pos.repeat(num_updates, 1).unsqueeze(-1)).squeeze(-1)
 
         goal_pos = target_pos + offset_in_world
-        goal_pos[:, 0] += self.base_target_offset_x  # 以前の変更により現在は0.0
+        goal_pos[:, 0] += self.base_target_offset_x
 
-        # 位置と姿勢 (クォータニオン) を結合してバッチを作成
+        # バッチ結合
         batch = torch.cat([goal_pos, goal_quat], dim=1)
 
-        # コマンドマネージャーを通じて目標ポーズを環境に設定
+        # コマンド設定
         goal_term = self.command_manager.get_term(self.current_goal_command_name)
         goal_term.command[env_ids] = batch
-        # ゴールマーカーの表示を更新
+        
+        # マーカー更新
         self.goal_marker.update_from_batch(env_ids=env_ids, batch=batch, env_origins=self.scene.env_origins)
 
     def _reset_idx(self, env_ids: torch.Tensor):
