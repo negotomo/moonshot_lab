@@ -14,7 +14,7 @@ from . import agents
 
 gym.register(
     id="MoonshotLab-v1",
-    entry_point="moonshot_lab.tasks.manager_based.moonshot_lab.moonshot_lab_env:MoonshotLabEnv",
+    entry_point="moonshot_lab.tasks.manager_based.moonshot_lab_collision.moonshot_lab_env:MoonshotLabEnv",
     disable_env_checker=True,
     kwargs={
         "env_cfg_entry_point": f"{__name__}.moonshot_lab_env_cfg:MoonshotLabEnvCfg",

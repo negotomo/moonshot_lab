@@ -244,7 +244,7 @@ class TerminationsCfg:
         params={
             "frame_name": "ee_position", # Modified to pass frame_name directly
             "command_name": "ee_goal",
-            "pos_threshold": 0.04,     # 40mm（適宜調整）
+            "pos_threshold": 0.01,     # 40mm（適宜調整）
             "rot_threshold": 0.17,    # 例：9度（必要なら有効化）
         },
     )
@@ -258,7 +258,7 @@ class RewardsCfg:
     # 位置誤差の縮小（EE現在姿勢 ↔ ゴール姿勢）
     position_tracking = RewTerm(
         func=position_command_error_tanh, # tanhカーネル推奨
-        weight=1.0, 
+        weight=+1.0, 
         params={
             "std": 0.2, 
             "command_name": "ee_goal",
@@ -268,7 +268,7 @@ class RewardsCfg:
     # 向き誤差の縮小（EE現在姿勢 ↔ ゴール姿勢）
     orientation_tracking = RewTerm(
         func=orientation_command_error_tanh, # 向きの誤差が減ると報酬
-        weight=0.5,  # 位置より少し優先度を下げるのがコツ（まずは場所に行くことが大事だから）
+        weight=+0.5,  # 位置より少し優先度を下げるのがコツ（まずは場所に行くことが大事だから）
         params={
             "std": 0.5,
             "command_name": "ee_goal",
@@ -282,9 +282,9 @@ class RewardsCfg:
         params={
             "frame_name": "ee_position", # Modified to pass frame_name directly
             "command_name": "ee_goal",
-            "pos_threshold": 0.05,  # 50mm
+            "pos_threshold": 0.01,  # 50mm
             "rot_threshold": 0.175,  # 約10度
-            "bonus_value": 10.0,
+            "bonus_value": 100.0,
             "scale_with_time_left": False,
         },
     )

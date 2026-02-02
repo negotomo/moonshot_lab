@@ -138,3 +138,31 @@ def get_ee_tcp_pose_w(env: ManagerBasedRLEnv, frame_name: str) -> torch.Tensor:
     # Combine position and orientation into a single tensor
     return torch.cat((pos_w, quat_w), dim=-1) # (x,y,z,qw,qx,qy,qz)
 
+
+    # rewards.py
+
+def progress_reward(env, command_name: str, frame_name: str) -> torch.Tensor:
+    """
+    目標に向かって進んだ距離に応じた報酬（Progress Reward）。
+    近づけばプラス、離れればマイナス。
+    """
+    # 1. 現在の距離を計算
+    ee_pose_tcp = get_ee_tcp_pose_w(env, frame_name)
+    ee_pos = ee_pose_tcp[:, 0:3]
+    
+    cmd = env.command_manager.get_command(command_name)
+    goal_pos = cmd[:, 0:3]
+    
+    curr_dist = torch.norm(ee_pos - goal_pos, dim=1)
+    
+    # 2. 前回の距離を取得（MoonshotLabEnvに追加した変数）
+    #    初回ステップやリセット直後は _reset_idx で初期化されているので安全
+    prev_dist = env.last_goal_dist
+    
+    # 3. 差分を計算 (前回 - 今回)
+    #    距離が縮まった（prev > curr）→ プラス
+    #    距離が広がった（prev < curr）→ マイナス
+    reward = prev_dist - curr_dist
+    
+    return reward
+

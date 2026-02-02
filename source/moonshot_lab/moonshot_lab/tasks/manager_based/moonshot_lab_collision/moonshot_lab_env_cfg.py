@@ -27,7 +27,7 @@ from isaaclab.utils.math import quat_from_euler_xyz, quat_mul, quat_conjugate
 
 from isaaclab.envs.mdp.commands.commands_cfg import UniformPoseCommandCfg # UniformPoseCommandCfgをインポート
 # Reward/Termination（既存のあなたのモジュールを利用）
-from ...manager_based.moonshot_lab_collision.mdp.rewards import success_bonus, position_command_error, ee_orientation_error, get_ee_tcp_pose_w, penalty_specific_part_collision
+from ...manager_based.moonshot_lab_collision.mdp.rewards import success_bonus, ee_position_error, ee_orientation_error, get_ee_tcp_pose_w, penalty_specific_part_collision
 from ...manager_based.moonshot_lab_collision.mdp.terminations import ee_pose_threshold
 
 # あなたのロボット定義
@@ -253,8 +253,8 @@ class TerminationsCfg:
         params={
             "frame_name": "ee_position", # Modified to pass frame_name directly
             "command_name": "ee_goal",
-            "pos_threshold": 0.04,     # 40mm（適宜調整）
-            "rot_threshold": 0.17,    # 例：9度（必要なら有効化）
+            "pos_threshold": 0.01,     # 40mm（適宜調整）
+            "rot_threshold": 0.175,    # 例：9度（必要なら有効化）
         },
     )
 
@@ -263,44 +263,43 @@ class TerminationsCfg:
 class RewardsCfg:
     # alive = RewTerm(func=mdp.is_alive, weight=-0.0001)
     # terminating = RewTerm(func=mdp.is_terminated, weight=-10.0)
-    joint_vel = RewTerm(func=mdp.joint_vel_l1, weight=-0.01, params={"asset_cfg": SceneEntityCfg("robot", joint_names=JOINT_NAMES)})
+    joint_vel = RewTerm(func=mdp.joint_vel_l1, weight=-0.005, params={"asset_cfg": SceneEntityCfg("robot", joint_names=JOINT_NAMES)})
     # 位置誤差の縮小（EE現在姿勢 ↔ ゴール姿勢）
-    position_tracking = RewTerm(
-        func=position_command_error_tanh, # tanhカーネル推奨
-        weight=1.0, 
+    ee_pos_err = RewTerm(
+        func=ee_position_error,
+        weight=-0.5,
         params={
-            "std": 0.2, 
+            "frame_name": "ee_position", # Modified to pass frame_name directly
             "command_name": "ee_goal",
-            "asset_cfg": SceneEntityCfg("robot", body_names=[EE_LINK_NAME]),
         },
     )
     # 向き誤差の縮小（EE現在姿勢 ↔ ゴール姿勢）
-    orientation_tracking = RewTerm(
-        func=orientation_command_error_tanh, # 向きの誤差が減ると報酬
-        weight=0.5,  # 位置より少し優先度を下げるのがコツ（まずは場所に行くことが大事だから）
+    ee_ori_err = RewTerm(
+        func=ee_orientation_error,
+        weight=-1.0,
         params={
-            "std": 0.5,
+            "frame_name": "ee_position", # Modified to pass frame_name directly
             "command_name": "ee_goal",
-            "asset_cfg": SceneEntityCfg("robot", body_names=[EE_LINK_NAME]),
         },
     )
     # 成功ボーナス
     bonus_on_success = RewTerm(
         func=success_bonus,
-        weight=+1.0,
+        weight=+10.0,
         params={
             "frame_name": "ee_position", # Modified to pass frame_name directly
             "command_name": "ee_goal",
-            "pos_threshold": 0.05,  # 50mm
+            "pos_threshold": 0.01,  # 50mm
             "rot_threshold": 0.175,  # 約10度
-            "bonus_value": 10.0,
+            "bonus_value": 1.0,
             "scale_with_time_left": False,
         },
     )
 
+    # 衝突ペナルティ
     collision_penalty = RewTerm(
         func=penalty_specific_part_collision,
-        weight=-1.0,  # マイナスにすることでペナルティ（罰）になる
+        weight=-0.05,  # マイナスにすることでペナルティ（罰）になる
         params={
             # ロボットのアセット名 (通常 "robot")
             "asset_cfg": SceneEntityCfg(

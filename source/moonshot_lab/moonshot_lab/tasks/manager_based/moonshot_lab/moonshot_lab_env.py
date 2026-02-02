@@ -28,8 +28,8 @@ SITE_PRIM_PATHS = [
 ]
 
 NO_FLIP_PORT_NAMES = [
-    "body_0_2", 
-    "body_0_3",
+    # "body_0_2", 
+    # "body_0_3",
 ]
 
 

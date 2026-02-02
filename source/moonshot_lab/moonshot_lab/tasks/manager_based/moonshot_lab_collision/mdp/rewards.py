@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 import torch
 from isaaclab.managers import SceneEntityCfg
 
-def position_command_error(env, command_name: str, frame_name: str) -> torch.Tensor:
+def ee_position_error(env, command_name: str, frame_name: str) -> torch.Tensor:
     """EEの現在位置とコマンドで出した目標位置の距離（L2ノルム）。小さいほど良い。"""
     # Retrieve EE pose from the custom function
     ee_pose_tcp = get_ee_tcp_pose_w(env, frame_name)

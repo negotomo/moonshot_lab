@@ -28,8 +28,12 @@ SITE_PRIM_PATHS = [
 ]
 
 NO_FLIP_PORT_NAMES = [
-    "body_0_2", 
-    "body_0_3",
+    # "body_0_2", 
+    # "body_0_3",
+    # "body_0_4",
+    # "body_0_5",
+    # "body_0_6",
+    # "body_0_7",
 ]
 
 
@@ -104,8 +108,8 @@ class MoonshotLabEnv(ManagerBasedRLEnv):
         target_pos = torch.zeros((num_updates, 3), dtype=torch.float32, device=self.device)
         target_quat = torch.zeros((num_updates, 4), dtype=torch.float32, device=self.device)
 
-        # 反転用のクォータニオン (Y軸180度: w,x,y,z = 0,0,1,0) を事前に定義
-        flip_q_tensor = torch.tensor([0.0, 0.0, 1.0, 0.0], device=self.device, dtype=torch.float32)
+        # 反転用のクォータニオン (X軸180度: w,x,y,z = 0,1,0,0) を事前に定義
+        flip_q_tensor = torch.tensor([0.0, 1.0, 0.0, 0.0], device=self.device, dtype=torch.float32)
 
         for idx, env_id in enumerate(env_ids):
             # 現在の環境で選択された目標の完全なプリムパスを取得

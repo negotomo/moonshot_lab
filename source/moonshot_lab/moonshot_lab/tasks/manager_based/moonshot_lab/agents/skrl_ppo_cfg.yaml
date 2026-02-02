@@ -40,9 +40,9 @@ memory:
 # https://skrl.readthedocs.io/en/latest/api/agents/ppo.html
 agent:
   class: PPO
-  rollouts: 512
+  rollouts: 4096
   learning_epochs: 8
-  mini_batches: 8
+  mini_batches: 64
   discount_factor: 0.99
   lambda: 0.95
   learning_rate: 1.0e-04
@@ -76,5 +76,5 @@ agent:
 # https://skrl.readthedocs.io/en/latest/api/trainers/sequential.html
 trainer:
   class: SequentialTrainer
-  timesteps: 1000000
+  timesteps: 2000000
   environment_info: log
