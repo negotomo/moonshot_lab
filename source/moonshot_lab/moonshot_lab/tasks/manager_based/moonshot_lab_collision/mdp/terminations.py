@@ -1,6 +1,7 @@
 import torch
 from isaaclab.managers import SceneEntityCfg
-from .rewards import get_ee_tcp_pose_w # <-- Add this import
+from .utils import get_ee_tcp_pose_w # <-- Add this import
+
 
 def ee_pose_threshold(
     env, command_name: str, frame_name: str, pos_threshold: float, rot_threshold: float | None = None

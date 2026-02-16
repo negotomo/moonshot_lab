@@ -27,8 +27,8 @@ from isaaclab.utils.math import quat_from_euler_xyz, quat_mul, quat_conjugate
 
 from isaaclab.envs.mdp.commands.commands_cfg import UniformPoseCommandCfg # UniformPoseCommandCfgをインポート
 # Reward/Termination（既存のあなたのモジュールを利用）
-from ...manager_based.moonshot_lab_collision.mdp.rewards import success_bonus, ee_position_error, ee_orientation_error, get_ee_tcp_pose_w, penalty_specific_part_collision
-from ...manager_based.moonshot_lab_collision.mdp.terminations import ee_pose_threshold
+from ...manager_based.moonshot_lab_collision.mdp.rewards import success_bonus, ee_position_error, ee_orientation_error, get_ee_tcp_pose_w, penalty_specific_part_collision, ee_position_reward, ee_orientation_reward, ee_position_error_section, ee_orientation_error_section, position_error_RBF, orientation_error_RBF
+from ...manager_based.moonshot_lab_collision.mdp.terminations import ee_pose_threshold 
 
 # あなたのロボット定義
 from .body_arm12010 import MOONSHOTLAB_CONFIG, JOINT_NAMES  # isort:skip
@@ -81,54 +81,7 @@ def get_target_pose_error(env, env_ids: torch.Tensor | None = None) -> torch.Ten
     # --- 4. 結合して返す ---
     return torch.cat((pos_error, rot_error), dim=-1)
 
-# -------------------------------------------------------------------------
-# 追加: Tanhカーネルを使った報酬関数
-# -------------------------------------------------------------------------
-def position_command_error_tanh(env, command_name: str, std: float, asset_cfg: SceneEntityCfg) -> torch.Tensor:
-    """位置の誤差が小さいほど 1.0 に近づく報酬 (Tanhカーネル)"""
-    # 1. ゴール位置を取得
-    command = env.command_manager.get_command(command_name)
-    des_pos = command[:, :3]
-    
-    # 2. 現在の手先位置を取得
-    asset = env.scene[asset_cfg.name]
-    # body_idsはリストなので最初の要素を使う
-    body_idx = asset_cfg.body_ids[0] 
-    curr_pos = asset.data.body_pos_w[:, body_idx, :]
-    
-    # 3. 距離を計算
-    distance = torch.norm(des_pos - curr_pos, dim=-1)
-    
-    # 4. Tanhで変換 (距離0なら1.0, 距離がstdなら約0.24, 遠いと0.0)
-    return torch.exp(-torch.square(distance / std))
-    # または厳密にTanhを使うなら: return 1.0 - torch.tanh(distance / std)
 
-
-def orientation_command_error_tanh(env, command_name: str, std: float, asset_cfg: SceneEntityCfg) -> torch.Tensor:
-    """向きの誤差が小さいほど 1.0 に近づく報酬"""
-    from isaaclab.utils.math import quat_mul, quat_conjugate, quat_unique
-    
-    # 1. ゴール回転
-    command = env.command_manager.get_command(command_name)
-    goal_rot = command[:, 3:7]
-    
-    # 2. 現在の回転
-    asset = env.scene[asset_cfg.name]
-    body_idx = asset_cfg.body_ids[0]
-    curr_rot = asset.data.body_quat_w[:, body_idx, :]
-    
-    # 3. 相対回転 (q_diff = goal * inv(curr))
-    # quat_conjugateで逆回転を作り、掛け合わせる
-    q_diff = quat_mul(goal_rot, quat_conjugate(curr_rot))
-    # 一意にする（qと-qは同じ回転）
-    q_diff = quat_unique(q_diff)
-    
-    # 4. 回転角度(ラジアン)を近似計算: 2 * acos(|w|) ではなく、ベクトル部のノルムから算出
-    # (x, y, z) のノルムは sin(theta/2)。theta = 2 * asin(norm)
-    rot_error = 2.0 * torch.asin(torch.clamp(torch.norm(q_diff[:, 0:3], dim=-1), max=1.0))
-    
-    # 5. カーネル適用
-    return torch.exp(-torch.square(rot_error / std))
 
 # ------------------------------------------------- Scene -------------------------------------------------
 @configclass
@@ -216,14 +169,22 @@ class CommandsCfg:
 class ObservationsCfg:
     @configclass
     class PolicyCfg(ObsGroup):
-        # 関節情報（これはそのまま）
+        # 関節情報
         joint_pos_rel = ObsTerm(func=mdp.joint_pos_rel, params={"asset_cfg": SceneEntityCfg("robot")})
         joint_vel_rel = ObsTerm(func=mdp.joint_vel_rel, params={"asset_cfg": SceneEntityCfg("robot")})
 
-        # 【変更】絶対座標(ee_pose_w / goal_pose)を削除して、これ1つにする！
+        # 相対ベクトル
         target_error = ObsTerm(func=get_target_pose_error)
         
+        #前ステップの指令値
         last_action = ObsTerm(func=mdp.last_action)
+
+
+        #絶対ベクトル
+        # # EE現在姿勢
+        # ee_pose_w = ObsTerm(func=get_ee_tcp_pose_w, params={"frame_name": "ee_position"})
+        # # ゴール姿勢
+        # goal_pose = ObsTerm(func=mdp.generated_commands, params={"command_name": "ee_goal"})
 
         def __post_init__(self):
             self.enable_corruption = False
@@ -247,14 +208,14 @@ class EventCfg:
 @configclass
 class TerminationsCfg:
     time_out = DoneTerm(func=mdp.time_out, time_out=True)
-    # 成功終端：EE現在姿勢がゴール姿勢に十分近い
+    # 成功条件（閾値）
     success = DoneTerm(
         func=ee_pose_threshold,
         params={
             "frame_name": "ee_position", # Modified to pass frame_name directly
             "command_name": "ee_goal",
-            "pos_threshold": 0.01,     # 40mm（適宜調整）
-            "rot_threshold": 0.175,    # 例：9度（必要なら有効化）
+            "pos_threshold": 0.01,     # 10mm（適宜調整）
+            "rot_threshold": 0.175,    # 10度（適宜調整）
         },
     )
 
@@ -264,32 +225,78 @@ class RewardsCfg:
     # alive = RewTerm(func=mdp.is_alive, weight=-0.0001)
     # terminating = RewTerm(func=mdp.is_terminated, weight=-10.0)
     joint_vel = RewTerm(func=mdp.joint_vel_l1, weight=-0.005, params={"asset_cfg": SceneEntityCfg("robot", joint_names=JOINT_NAMES)})
+
+# ---------------------------------------------------------------------------------
+    # # ただの差分
+    #     # 位置誤差の縮小（EE現在姿勢 ↔ ゴール姿勢）
+    # ee_pos_err = RewTerm(
+    #     func=ee_position_error,
+    #     weight=-1.0,
+    #     params={
+    #         "frame_name": "ee_position", # Modified to pass frame_name directly
+    #         "command_name": "ee_goal",
+    #     },
+    # )
+    # # 向き誤差の縮小（EE現在姿勢 ↔ ゴール姿勢）
+    # ee_ori_err = RewTerm(
+    #     func=ee_orientation_error,
+    #     weight=-0.5,
+    #     params={
+    #         "frame_name": "ee_position", # Modified to pass frame_name directly
+    #         "command_name": "ee_goal",
+    #     },
+    # )
+# ---------------------------------------------------------------------------------
     # 位置誤差の縮小（EE現在姿勢 ↔ ゴール姿勢）
-    ee_pos_err = RewTerm(
-        func=ee_position_error,
-        weight=-0.5,
+    position_tracking = RewTerm(
+        func=position_error_RBF, # tanhカーネル推奨
+        weight=+1.0, 
         params={
-            "frame_name": "ee_position", # Modified to pass frame_name directly
+            "std": 1.0, 
             "command_name": "ee_goal",
+            "frame_name": "ee_position",
         },
     )
     # 向き誤差の縮小（EE現在姿勢 ↔ ゴール姿勢）
-    ee_ori_err = RewTerm(
-        func=ee_orientation_error,
-        weight=-1.0,
+    orientation_tracking = RewTerm(
+        func=orientation_error_RBF, # 向きの誤差が減ると報酬
+        weight=+1.0,  # 位置より少し優先度を下げるのがコツ（まずは場所に行くことが大事だから）
         params={
-            "frame_name": "ee_position", # Modified to pass frame_name directly
+            "std": 1.0,
             "command_name": "ee_goal",
+            "frame_name": "ee_position",
         },
     )
+
+# ----------------------------------------------------------------------------------
+    ## 逆数版
+    # ee_pos_tracking = RewTerm(
+    #     func=ee_position_reward,
+    #     weight=1.0,   # プラスに変更 (1.0に近づくのを最大化するため)
+    #     params={
+    #         "frame_name": "ee_position",
+    #         "command_name": "ee_goal",
+    #     },
+    # )
+
+    # # 向き追従報酬 (func を変更し、weight を正の値にする)
+    # ee_ori_tracking = RewTerm(
+    #     func=ee_orientation_reward,
+    #     weight=1.0,   # プラスに変更 (位置より少し優先度を下げるなら0.5など)
+    #     params={
+    #         "frame_name": "ee_position",
+    #         "command_name": "ee_goal",
+    #     },
+    # )
+
     # 成功ボーナス
     bonus_on_success = RewTerm(
         func=success_bonus,
-        weight=+10.0,
+        weight=+500.0,
         params={
             "frame_name": "ee_position", # Modified to pass frame_name directly
             "command_name": "ee_goal",
-            "pos_threshold": 0.01,  # 50mm
+            "pos_threshold": 0.01,  # 10mm
             "rot_threshold": 0.175,  # 約10度
             "bonus_value": 1.0,
             "scale_with_time_left": False,
@@ -299,7 +306,7 @@ class RewardsCfg:
     # 衝突ペナルティ
     collision_penalty = RewTerm(
         func=penalty_specific_part_collision,
-        weight=-0.05,  # マイナスにすることでペナルティ（罰）になる
+        weight=-0.1,  # マイナスにすることでペナルティ（罰）になる
         params={
             # ロボットのアセット名 (通常 "robot")
             "asset_cfg": SceneEntityCfg(
@@ -319,13 +326,13 @@ class RewardsCfg:
 # ------------------------------------------------- Env CFG（まとめ） -------------------------------------------------
 @configclass
 class MoonshotLabEnvCfg(ManagerBasedRLEnvCfg):
-    episode_length_s = 20.0
+    episode_length_s = 15.0
     decimation = 2
     action_scale = 1.0
 
     # 物理ステップ
     sim: SimulationCfg = SimulationCfg(
-        dt=1/120, render_interval=decimation, device="cuda:0"   # GPUなら "cuda:0"
+        dt=1/120, render_interval=decimation, device="cuda:0", gravity=[0.0, 0.0, -9.81]   # 120Hzで物理演算　decimation:物理シミュレーション何回に一回AIが観測、行動するか　120/2 = 60　GPUなら "cuda:0"
     )
 
     scene: MoonshotLabSceneCfg = MoonshotLabSceneCfg()
