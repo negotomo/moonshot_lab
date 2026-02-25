@@ -15,7 +15,7 @@ from isaaclab.managers import RewardTermCfg as RewTerm
 from isaaclab.managers import TerminationTermCfg as DoneTerm
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.scene import InteractiveSceneCfg
-from isaaclab.sensors.frame_transformer import FrameTransformerCfg
+from isaaclab.sensors.frame_transformer import FrameTransformerCfg, OffsetCfg
 from isaaclab.sensors import ContactSensorCfg
 from isaaclab.utils import configclass
 from dataclasses import field
@@ -227,46 +227,47 @@ class RewardsCfg:
     joint_vel = RewTerm(func=mdp.joint_vel_l1, weight=-0.005, params={"asset_cfg": SceneEntityCfg("robot", joint_names=JOINT_NAMES)})
 
 # ---------------------------------------------------------------------------------
-    # # ただの差分
-    #     # 位置誤差の縮小（EE現在姿勢 ↔ ゴール姿勢）
-    # ee_pos_err = RewTerm(
-    #     func=ee_position_error,
-    #     weight=-1.0,
-    #     params={
-    #         "frame_name": "ee_position", # Modified to pass frame_name directly
-    #         "command_name": "ee_goal",
-    #     },
-    # )
-    # # 向き誤差の縮小（EE現在姿勢 ↔ ゴール姿勢）
-    # ee_ori_err = RewTerm(
-    #     func=ee_orientation_error,
-    #     weight=-0.5,
-    #     params={
-    #         "frame_name": "ee_position", # Modified to pass frame_name directly
-    #         "command_name": "ee_goal",
-    #     },
-    # )
-# ---------------------------------------------------------------------------------
-    # 位置誤差の縮小（EE現在姿勢 ↔ ゴール姿勢）
-    position_tracking = RewTerm(
-        func=position_error_RBF, # tanhカーネル推奨
-        weight=+1.0, 
+    # ただの差分
+        # 位置誤差の縮小（EE現在姿勢 ↔ ゴール姿勢）
+    ee_pos_err = RewTerm(
+        func=ee_position_error,
+        weight=-1.0,
         params={
-            "std": 1.0, 
+            "frame_name": "ee_position", # Modified to pass frame_name directly
             "command_name": "ee_goal",
-            "frame_name": "ee_position",
         },
     )
     # 向き誤差の縮小（EE現在姿勢 ↔ ゴール姿勢）
-    orientation_tracking = RewTerm(
-        func=orientation_error_RBF, # 向きの誤差が減ると報酬
-        weight=+1.0,  # 位置より少し優先度を下げるのがコツ（まずは場所に行くことが大事だから）
+    ee_ori_err = RewTerm(
+        func=ee_orientation_error,
+        weight=-0.5,
         params={
-            "std": 1.0,
+            "frame_name": "ee_position", # Modified to pass frame_name directly
             "command_name": "ee_goal",
-            "frame_name": "ee_position",
         },
     )
+# ---------------------------------------------------------------------------------
+    # # RBF関数を使った報酬（誤差が小さいほど報酬が高くなる）
+    # # 位置誤差の縮小（EE現在姿勢 ↔ ゴール姿勢）
+    # position_tracking = RewTerm(
+    #     func=position_error_RBF,
+    #     weight=+1.0, 
+    #     params={
+    #         "std": 1.0, 
+    #         "command_name": "ee_goal",
+    #         "frame_name": "ee_position",
+    #     },
+    # )
+    # # 向き誤差の縮小（EE現在姿勢 ↔ ゴール姿勢）
+    # orientation_tracking = RewTerm(
+    #     func=orientation_error_RBF,
+    #     weight=+1.0, 
+    #     params={
+    #         "std": 1.0,
+    #         "command_name": "ee_goal",
+    #         "frame_name": "ee_position",
+    #     },
+    # )
 
 # ----------------------------------------------------------------------------------
     ## 逆数版

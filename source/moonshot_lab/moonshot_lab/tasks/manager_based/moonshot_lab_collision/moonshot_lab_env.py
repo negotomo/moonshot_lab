@@ -19,12 +19,12 @@ from .mdp.usd_goal_marker import USDGoalMarkerManager  # USD上にゴールマ�
 # moonshot_lab_env_cfg.py 内の FrameTransformerCfg から抽出
 BASE_LINK_PATH_REGEX = "base_link"
 SITE_PRIM_PATHS = [
-    "base_link/body_n_1_link_base_0/body_n_1_link_connector_0_2/body_0_2",
-    "base_link/body_n_1_link_base_0/body_n_1_link_connector_0_3/body_0_3",
-    "base_link/body_n_1_link_base_0/body_n_1_link_connector_0_4/body_0_4",
-    "base_link/body_n_1_link_base_0/body_n_1_link_connector_0_5/body_0_5",
-    "base_link/body_n_1_link_base_0/body_n_1_link_connector_0_6/body_0_6",
-    "base_link/body_n_1_link_base_0/body_n_1_link_connector_0_7/body_0_7",
+    "body_0_2",
+    "body_0_3",
+    "body_0_4",
+    "body_0_5",
+    "body_0_6",
+    "body_0_7",
 ]
 
 NO_FLIP_PORT_NAMES = [
@@ -213,3 +213,40 @@ class MoonshotLabEnv(ManagerBasedRLEnv):
         self._update_goal_command(all_env_ids)
         
         super()._step(actions)
+
+
+
+        # ▼▼▼ 追加: ターゲット位置の動的更新 ▼▼▼
+        # 1. センサーデータを取得
+        #   sensor_data.target_pos_w は [env, num_frames, 3] の形状
+        sensor_data = self.scene.sensors["body_goal_transformer"].data
+
+        # 2. 各環境で現在選択されているゴールIDに対応する座標を抽出
+        #   self.goal_site_indices: [env] (各環境が現在目指すべきbodyのインデックス 0~7)
+        #   torch.gather を使って、各環境ごとの正解ターゲット座標を抜き出します
+        
+        # インデックスを [env, 1, 1] の形に拡張（gatherのため）
+        target_indices = self.goal_site_indices.view(-1, 1, 1).expand(-1, 1, 3)
+        
+        # 該当するフレームの座標を抽出 [env, 3]
+        current_target_pos = torch.gather(sensor_data.target_pos_w, 1, target_indices).squeeze(1)
+        
+        # 同じく回転も取得する場合
+        target_indices_quat = self.goal_site_indices.view(-1, 1, 1).expand(-1, 1, 4)
+        current_target_quat = torch.gather(sensor_data.target_quat_w, 1, target_indices_quat).squeeze(1)
+
+        # 3. コマンドマネージャーへセット (ゴールが動いたことを通知)
+        #   ※ CommandTerm側で set_command などを呼ぶ必要がある場合や、
+        #     直接バッファを書き換える場合など、実装に合わせてください。
+        #   例:
+        self.command_manager.get_term("ee_goal").set_command(
+            torch.cat([current_target_pos, current_target_quat], dim=-1)
+        )
+        
+        # マーカー（可視化）の位置も更新
+        if self.goal_marker:
+             self.goal_marker.update_from_batch(
+                 self.scene.env_ids, 
+                 torch.cat([current_target_pos, current_target_quat], dim=-1),
+                 self.scene.env_origins
+             )

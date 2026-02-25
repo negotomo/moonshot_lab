@@ -6,7 +6,7 @@ from isaaclab.assets import ArticulationCfg
 from isaaclab.actuators import ImplicitActuatorCfg
 
 
-USD_PATH = "C:/Users/negoro/workplace/moonshot_lab/source/USD/0.usd"
+USD_PATH = "C:/Users/negoro/workplace/moonshot_lab/source/USD/0_unmerged.usd"
 
 
 JOINT_NAMES = [
